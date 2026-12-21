@@ -1,0 +1,116 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>XboxLink loopback test page</title>
+<video id="v" autoplay muted playsinline width="320" height="180"></video>
+<script type="module">
+import { StreamConnection } from '/stream/connection.js';
+import { decodeGamepadPacket, neutralFrame, BUTTON } from '/stream/packet.js';
+import { MockConsole } from '/__preview/mock-console.js';
+
+const protocol = await (await fetch('/shared/protocol.json')).json();
+delete protocol._readme;
+
+function makeApi(mock, { connectable = true } = {}) {
+  const log = { ended: 0, offers: [], ice: [] };
+  return {
+    log,
+    createSession: async () => ({ sessionId: 'sess1' }),
+    exchangeSdp: async (id, offer) => { log.offers.push(offer); return mock.answer(offer); },
+    exchangeIce: async (id, wire) => { log.ice.push(wire); return connectable ? mock.takeCandidates(wire) : []; },
+    endSession: async () => { log.ended++; },
+  };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const settings = { quality: '1080p', maxBitrateMbps: 12, stunServers: [] };
+
+window.scenarioHappyPath = async () => {
+  const mock = new MockConsole();
+  const api = makeApi(mock);
+  const video = document.getElementById('v');
+  const conn = new StreamConnection({ api, protocol, settings, video, viewport: { width: 1920, height: 1080 } });
+  const steps = []; const statsSeen = [];
+  conn.on('step', (s) => steps.push(s.step));
+  conn.on('stats', (s) => statsSeen.push(s));
+  await conn.start({ serverId: 'F4000AAAA', name: 'Test', type: 'Xbox Series X' });
+  // wait for the handshake and a couple of stats samples
+  for (let i = 0; i < 40 && !(conn.handshakeDone && statsSeen.length >= 2); i++) await sleep(100);
+
+  conn.sendGamepad([{ ...neutralFrame(0), buttons: BUTTON.A | BUTTON.DPadUp, lx: 16000, lt: 65535 }]);
+  conn.requestKeyframe(true);
+  await sleep(300);
+
+  const decode = (b) => decodeGamepadPacket(b);
+  const inputs = mock.got.input;
+  const result = {
+    steps,
+    opened: mock.opened,
+    handshakeFirst: JSON.parse(mock.got.message[0]),
+    configTargets: mock.got.message.slice(1).map((m) => JSON.parse(m).target),
+    control: mock.got.control.map((m) => JSON.parse(m)),
+    inputSizes: inputs.map((b) => b.byteLength),
+    metadataReportType: new DataView(inputs[0]).getUint16(0, true),
+    lastGamepad: decode(inputs[inputs.length - 1]),
+    videoSize: [video.videoWidth, video.videoHeight],
+    videoPlaying: !video.paused && video.readyState >= 3,
+    hasOfferBandwidth: /b=AS:12000/.test(api.log.offers[0]),
+    offerHasH264Only: !/VP8|VP9|AV1/.test(api.log.offers[0].split('m=video')[1].split('m=application')[0].split('\n').filter((l) => l.startsWith('a=rtpmap')).join('\n')),
+    wireCandidates: api.log.ice[0].map((c) => c.candidate.slice(0, 14)),
+    lastStats: conn.lastStats && { w: conn.lastStats.width, h: conn.lastStats.height, fps: conn.lastStats.fps, path: conn.lastStats.path.kind, rtt: conn.lastStats.rttMs },
+    statsCount: statsSeen.length,
+    trace: conn.trace.slice(-12),
+  };
+  await conn.stop();
+  result.endedCalls = api.log.ended;
+  result.srcObjectAfterStop = video.srcObject;
+  result.stateAfterStop = conn.state;
+  mock.close();
+  return result;
+};
+
+window.scenarioNoRoute = async () => {
+  const mock = new MockConsole();
+  const api = makeApi(mock, { connectable: false });
+  const video = document.getElementById('v');
+  const fast = { ...protocol, timers: { ...protocol.timers, connectTimeoutMs: 1500 } };
+  const conn = new StreamConnection({ api, protocol: fast, settings, video });
+  let error = null;
+  try { await conn.start({ serverId: 'F4000AAAA', name: 'Test', type: 'Xbox' }); } catch (e) { error = { code: e.code, message: e.message, hint: e.hint }; }
+  const out = { error, ended: api.log.ended, state: conn.state };
+  mock.close();
+  return out;
+};
+
+window.scenarioStall = async () => {
+  const mock = new MockConsole();
+  const api = makeApi(mock);
+  const video = document.getElementById('v');
+  const conn = new StreamConnection({ api, protocol, settings, video });
+  conn.watchdog = { nudgeMs: 800, stallMs: 2000 };
+  let stalled = null;
+  conn.on('stalled', (s) => { stalled = s; });
+  await conn.start({ serverId: 'F4000AAAA', name: 'Test', type: 'Xbox' });
+  for (let i = 0; i < 30 && !conn.handshakeDone; i++) await sleep(100);
+  const before = mock.got.control.length;
+  mock.drawing = false;                         // the "console" stops producing frames
+  for (let i = 0; i < 80 && !stalled; i++) await sleep(100);
+  await sleep(200);
+  const nudges = mock.got.control.slice(before).filter((m) => JSON.parse(m).message === 'videoKeyframeRequested').length;
+  await conn.stop();
+  mock.close();
+  return { stalled: !!stalled, nudges };
+};
+
+window.scenarioNoAck = async () => {
+  const mock = new MockConsole({ ack: false });
+  const api = makeApi(mock);
+  const video = document.getElementById('v');
+  const conn = new StreamConnection({ api, protocol, settings, video });
+  await conn.start({ serverId: 'F4000AAAA', name: 'Test', type: 'Xbox' });
+  await sleep(500);
+  const result = { handshakeDone: conn.handshakeDone, droppedBeforeHandshake: conn.sendGamepad([neutralFrame(0)]) === false, inputPackets: mock.got.input.length };
+  await conn.stop(); mock.close();
+  return result;
+};
+window.ready = true;
+</script>
