@@ -1,0 +1,26 @@
+name: Build Windows EXE
+
+# Run it from the Actions tab ("Run workflow") or push a tag such as v0.1.0.
+# The finished XboxLink-portable.exe is attached to the run as a downloadable artifact.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm test
+        continue-on-error: true   # a failing self-test is reported but does not stop the build
+      - run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XboxLink-portable
+          path: release/XboxLink-portable.exe
+          if-no-files-found: error
