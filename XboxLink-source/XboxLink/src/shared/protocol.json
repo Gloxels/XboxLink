@@ -1,0 +1,60 @@
+{
+  "_readme": "Xbox home-streaming (xHome) constants reconstructed from public open-source clients and their issue records. This is NOT a Microsoft specification and was NOT tested against a console by the author of this file. If a console rejects a step, diff these values against xbox-xcloud-player (src/channel/*.ts, src/lib/*.ts), edit them here or in protocol-override.json inside the XboxLink data folder, and restart - no rebuild needed. See VERIFY.md for what is confirmed and what is recalled.",
+
+  "gssvClientHeader": "XboxComBrowser",
+
+  "play": {
+    "titleId": "",
+    "systemUpdateGroup": "",
+    "settings": {
+      "nanoVersion": "V3;WebrtcTransport.dll",
+      "enableTextToSpeech": false,
+      "highContrast": 0,
+      "useIceConnection": false,
+      "sdkType": "web",
+      "osName": "windows"
+    },
+    "fallbackRegionNames": []
+  },
+
+  "sdpConfiguration": {
+    "chatConfiguration": {
+      "bytesPerSample": 2,
+      "expectedClipDurationMs": 20,
+      "format": { "codec": "opus", "container": "webm" },
+      "numChannels": 1,
+      "sampleFrequencyHz": 24000
+    },
+    "chat": { "minVersion": 1, "maxVersion": 1 },
+    "control": { "minVersion": 1, "maxVersion": 3 },
+    "input": { "minVersion": 1, "maxVersion": 8 },
+    "message": { "minVersion": 1, "maxVersion": 1 }
+  },
+
+  "ice": {
+    "outgoingPrefix": "a=",
+    "sendEndOfCandidates": true,
+    "indexesAsStrings": true
+  },
+
+  "channels": [
+    { "label": "chat", "protocol": "chatV1" },
+    { "label": "control", "protocol": "controlV1" },
+    { "label": "input", "protocol": "1.0" },
+    { "label": "message", "protocol": "messageV1" }
+  ],
+
+  "handshake": {
+    "version": "messageV1",
+    "controlAccessKey": "4BDB3609-C1F1-4195-9B37-FEFF45DA8B8E",
+    "systemUiVersion": [0, 2, 0]
+  },
+
+  "timers": {
+    "keyframeEveryMs": 5000,
+    "restKeepaliveEveryMs": 30000,
+    "connectTimeoutMs": 25000,
+    "firstFrameTimeoutMs": 20000,
+    "iceGatherTimeoutMs": 2500
+  }
+}

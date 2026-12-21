@@ -1,0 +1,55 @@
+{
+  "name": "xboxlink",
+  "productName": "XboxLink",
+  "version": "0.1.1",
+  "description": "Unofficial Xbox console streaming (Remote Play) client for Windows",
+  "main": "src/main/main.js",
+  "license": "MIT",
+  "private": true,
+  "author": "XboxLink",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "preview": "node tools/ui-preview.mjs",
+    "check:browser": "node tools/loopback/loopback.check.mjs && node tools/ui-flow.check.mjs",
+    "dist": "electron-builder --win portable --x64 --publish never",
+    "dist:installer": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": ">=33.2.1 <50",
+    "electron-builder": ">=25.1.8 <30"
+  },
+  "build": {
+    "appId": "app.xboxlink.desktop",
+    "productName": "XboxLink",
+    "copyright": "XboxLink is an unofficial project and is not affiliated with Microsoft or Xbox.",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "XboxLink-portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "XboxLink-Setup.exe"
+    }
+  }
+}
