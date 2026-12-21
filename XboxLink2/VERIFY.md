@@ -1,0 +1,108 @@
+# What is verified, what is recalled, and how to test it on your Xbox
+
+The Xbox streaming protocol is not documented by Microsoft. XboxLink follows what open-source clients have worked out.
+This file says, item by item, how much trust each piece deserves, so that the first real test is quick to debug.
+
+**Provenance labels**
+
+- **Cross-checked**: stated in the docs or issue records of at least one independent open-source client I read while
+  building this (Relay, Kite, RemoteDeck, greenlight-rs, seriousx, a Switch client). Several of those projects say they
+  tested against real consoles; I could not confirm that independently.
+- **Recalled**: reconstructed from my memory of the `xbox-xcloud-player` / Greenlight source (MIT), not re-read while
+  building. These are the likeliest places for a mismatch.
+- **Observed**: the call returned a success status from the real service in a log from a real run on a
+  Windows PC (2026-12-21, XboxLink 0.1.0). This proves the request was accepted and the reply was usable, not that
+  everything after it works.
+- **Standard**: a documented public standard (OAuth device flow, WebRTC, SDP), implemented as specified.
+- **Mine**: a design choice of XboxLink.
+
+## Protocol matrix
+
+| Item | Value in XboxLink | Provenance | Where | If it is wrong you will see |
+|---|---|---|---|---|
+| Sign-in | OAuth device-code flow, scope `xboxlive.signin openid profile offline_access` | **Observed** (code issued, approval polled, token returned), Cross-checked, Standard | `auth.js` | "Could not start sign-in" |
+| Public client ID | community-shared `1f907974-…` | **Observed** (accepted by Microsoft), Cross-checked | `auth.js` | `AADSTS…` text in the error |
+| Xbox Live token | `user.auth.xboxlive.com/user/authenticate`, `RpsTicket: "d=<token>"` | **Observed** (HTTP 200), Standard | `auth.js` | "Xbox Live sign-in failed (HTTP …)" |
+| XSTS token | relying party `http://gssv.xboxlive.com/` | **Observed** (HTTP 200), Cross-checked | `auth.js` | XSTS message / "Xbox authorization failed" |
+| Streaming login | `POST xhome.gssv-play-prod.xboxlive.com/v2/login/user` `{token, offeringId:"xhome"}` → `gsToken` + region `baseUri` | **Observed** (HTTP 200, a region such as WestUS2 returned), Cross-checked | `auth.js` | "The Xbox streaming service refused sign-in" |
+| `x-gssv-client: XboxComBrowser` | sent on login and REST calls | Recalled; **accepted** by login, console list and play | `protocol.json` | 401/403 from the service |
+| Console list | `GET {baseUri}/v6/servers/home` | **Observed** (v6 returned 200); the fallback to v5 and v4 is Mine | `xhome.js` | "No Xbox found" with consoles that do exist |
+| Start session | `POST {baseUri}/v5/sessions/home/play` | **Observed**: the real service accepted the request and body (HTTP 202) | `xhome.js`, `protocol.json › play` | HTTP 4xx on play |
+| Session path shape | the reply gives `v5/sessions/home/<id>` with **no leading slash**; XboxLink normalises it | **Observed**: version 0.1.0 glued it onto the host (`…xboxlive.comv5`); fixed in 0.1.1 and covered by tests | `xhome.js › normalizeSessionPath` | "Could not reach …comv5" |
+| Provisioning | poll `…/state` until `Provisioned` | Cross-checked | `xhome.js` | wake-up guidance after 90 s |
+| SDP exchange | `POST …/sdp` with the offer; answer read by polling `GET …/sdp`; 204 = not ready | Cross-checked | `xhome.js` | "did not answer the SDP exchange" |
+| SDP body | `{messageType:"offer", sdp, configuration:{…}}` | **Recalled** | `protocol.json › sdpConfiguration` | "console rejected the connection offer" |
+| ICE exchange | `POST {candidates:[…]}` then poll `GET …/ice` | Cross-checked | `xhome.js` | "did not answer the ICE exchange" |
+| Candidate text | `a=candidate:…` plus `a=end-of-candidates`, indexes as strings | **Recalled** | `protocol.json › ice` | media never connects |
+| REST keepalive | `POST …/keepalive`; a rejection after setup is expected | Cross-checked (behaviour); the error string `SessionInUnexpectedState` is Recalled | `xhome.js` | log line only |
+| Media | H.264 video, audio, DTLS-SRTP, 25 s connect allowance | Cross-checked (H.264, 25 s), Standard | `connection.js` | "did not connect in time" |
+| mDNS off | `WebRtcHideLocalIpsWithMdns` disabled so LAN addresses are real | Standard Chromium behaviour; Mine | `main.js` | works over internet only, not LAN |
+| Data channels | `chat`, `control`, `input`, `message` in that order, with protocol strings, no fixed ids | Cross-checked for labels / order / no ids; strings `chatV1` `controlV1` `1.0` `messageV1` Recalled | `protocol.json › channels` | channels open but the console stays silent |
+| Handshake order | `Handshake` on message channel → `HandshakeAck` → control auth + gamepad announce, input metadata, six config messages | Cross-checked (order and counts) | `connection.js` | no `HandshakeAck` in the trace |
+| Handshake JSON | `{type:"Handshake", version:"messageV1", id, cv}` | **Recalled** | `stream/protocol.js` | no `HandshakeAck` |
+| Control auth | `{message:"authorizationRequest", accessKey:"4BDB3609-…"}` | **Recalled** | `protocol.json › handshake` | video never starts / session closes |
+| Gamepad announce | `{message:"gamepadChanged", gamepadIndex:0, wasAdded:true}`; one message sent (the reference sends two) | **Recalled**, known deviation | `stream/protocol.js` | controller ignored |
+| Config messages | six `Message` objects: systemUi, clientAppInstallId, orientation, touchInput, deviceCapabilities, dimensions | Cross-checked (count); targets and payloads **Recalled** | `stream/protocol.js` | wrong resolution / no picture |
+| Keyframe request | `{message:"videoKeyframeRequested", ifrRequested:true}` every 5 s after the handshake | Cross-checked (channel, cadence); payload **Recalled** | `stream/protocol.js` | frozen picture after packet loss |
+| Input packet | `u16 type, u32 seq, f64 ts, u8 count, 23-byte frames`, little-endian, Y axis inverted, 15-byte client metadata | Cross-checked (second implementation's README) | `stream/packet.js` | controller does nothing |
+| Report type values | Gamepad = 2, ClientMetadata = 8 | **Recalled** | `stream/packet.js` | controller does nothing |
+| Button bits | A=16 B=32 X=64 Y=128, D-pad 256…2048, bumpers 4096/8192, sticks 16384/32768, Menu 4, View 8, Nexus 2 | **Recalled** | `stream/packet.js` | wrong buttons fire |
+| Physicality masks | both 0 | **Recalled** | `stream/input.js` | controller ignored while keyboard works |
+| Video frame acks (Metadata reports) | not sent | Mine; other clients' behaviour unknown | — | stutter / quality drops after minutes |
+| `/connect` "console transfer" step | not sent | Mixed: some clients list it, others do not | — | session stays at "negotiating" |
+| Rumble | not implemented | — | — | no vibration |
+
+Everything in `protocol.json` can be overridden at run time with `%APPDATA%\XboxLink\protocol-override.json`.
+Message and packet *builders* live in `src/renderer/stream/protocol.js` and `packet.js`.
+
+## First-run checklist
+
+Run XboxLink from source (`npm start`) the first time so the console shows live logs, and open the log with
+**Ctrl+Shift+I** (dev tools are available only when not packaged). Each step names what a failure means.
+
+Steps 1, 2 and the start of 3 were observed working in a first real run (version 0.1.0); everything from
+"Waking" onward is still unconfirmed on a real console.
+
+1. **Sign in.** The code appears, you approve it, the dashboard opens. Failure here is Microsoft or the XSTS/streaming
+   login (rows 1 to 5 of the matrix). The error text names the step.
+2. **Console appears** with the right name and power state. If the list is empty but the Xbox app shows the console,
+   the list endpoint or token differs from what is assumed.
+3. **Connect → "Waking your console" → "Negotiating the connection".** Failing at *Requesting a session* means the
+   `play` body (Recalled). Failing at *Waking* means console settings (see README) or DNS.
+4. **"Opening the video link"** must pass. This is DTLS/ICE. If it times out, check that the log line from
+   `connection` says candidates were both sent and received; then check firewall / VPN / Wi-Fi isolation.
+   Over a VPN, expect it to fail.
+5. **"Waiting for the first frame"** must pass. If the trace shows channels open but no `HandshakeAck`, the handshake
+   JSON, protocol strings or access key differ from the reference. Diff them against `xbox-xcloud-player`.
+6. **Picture and sound.** The readout should show real size, fps and bitrate. "Hardware decode" appears when Chromium
+   reports a power-efficient decoder.
+7. **Controller.** Press a button on a pad first (browsers hide a pad until it is touched). Try the keyboard
+   too: if the keyboard works and the pad does not, look at the standard-mapping check, not the protocol.
+   If neither works, check the input packet constants.
+8. **Hold a session for 10 minutes** to see whether the missing video-frame acks matter.
+9. **Pull the network cable for ~10 s.** XboxLink should show "Reconnecting" and return on its own.
+
+If something fails, copy the diagnostics from the error screen. The trace lists channel and handshake events with
+timestamps, and the app log lists every REST call with its status (bodies and tokens are never logged).
+
+## What was actually tested in the build sandbox
+
+- 59 Node tests: the full sign-in chain against a fake Microsoft/Xbox sign-in (including XSTS error codes, token
+  rotation, cancel, expired codes), the REST client against a local fake of the streaming service (204 polling,
+  provisioning states, keepalive rejection), packet layout byte by byte, SDP/ICE helpers, stats maths, the input mapper
+  and settings/secret storage. The real `main.js` is also driven through a fake Electron (window hardening, IPC
+  validation, untrusted senders, session lifecycle, shell-link allow-list, quit-while-streaming).
+- 11 loopback checks in real Chromium (version 159) against a fake console in the same page: channel labels and order,
+  handshake order, packet sizes, H.264-only offer with a bitrate hint, wire-format candidates, a frozen picture
+  detected while the peer still says "connected", failure and cleanup paths.
+- 19 UI flow checks in the same Chromium: sign-in and cancel, console selection, settings applied to the next connection
+  (a 20 Mbps hint and a 1080p request really reach the fake console), keyboard → controller packets, hide controls,
+  idle fade, fullscreen toggle, automatic reconnect, Stop during reconnect, error screens, no page errors.
+
+**First real run (2026-12-21, version 0.1.0, supplied as a diagnostics log):** Electron launched, sign-in completed,
+the token chain succeeded, the console list loaded and `play` was accepted (HTTP 202). The next request then failed
+because of the session-path bug above (fixed in 0.1.1, with regression tests that fail on the old code).
+
+**Still not tested:** provisioning and wake-up, SDP/ICE with the real service, media, audio, GPU decoding, a physical
+controller, `safeStorage` behaviour, and the title-bar overlay on Windows 10 and 11.
+The fake console only speaks the protocol as I understand it, so it cannot show that a real Xbox agrees.
