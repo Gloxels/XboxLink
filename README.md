@@ -1,2 +1,2 @@
 # XboxLink
-gyf
+This project is still in beta and do not work properly. yet…
