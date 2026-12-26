@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XboxLink</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-screen="boot">
+  <div class="ambient" aria-hidden="true"><i class="orb orb-green"></i><i class="orb orb-blue"></i><i class="orb orb-dim"></i></div>
+
+  <video id="screen" class="screen" playsinline autoplay></video>
+
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6bffae"/><stop offset="1" stop-color="#18c964"/></linearGradient>
+        </defs>
+        <rect x="3" y="3" width="58" height="58" rx="18" fill="#171b21"/>
+        <rect x="3.75" y="3.75" width="56.5" height="56.5" rx="17.25" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="1.5"/>
+        <path d="M21 21l22 22M43 21L21 43" stroke="url(#lg)" stroke-width="7.5" stroke-linecap="round"/>
+      </svg>
+      <span class="wordmark">Xbox<b>Link</b></span>
+    </div>
+    <div class="topbar-actions" id="topbar-actions"></div>
+  </header>
+
+  <main id="view" class="view" aria-live="polite"></main>
+
+  <div id="scrim" class="scrim"></div>
+  <aside id="drawer" class="drawer glass" aria-label="Settings"></aside>
+  <div id="toast" class="toast glass" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
