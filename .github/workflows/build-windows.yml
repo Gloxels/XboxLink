@@ -3,20 +3,39 @@ on: workflow_dispatch
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: XboxLink
     steps:
       - uses: actions/checkout@v4
+      - name: Find the project folder
+        id: find
+        shell: pwsh
+        run: |
+          $found = Get-ChildItem -Recurse -Depth 4 -Filter package.json -File |
+            Where-Object { $_.FullName -notmatch 'node_modules' } |
+            ForEach-Object {
+              $j = Get-Content $_.FullName -Raw | ConvertFrom-Json
+              if ($j.name -eq 'xboxlink') { [pscustomobject]@{ Dir = $_.DirectoryName; Version = [version]$j.version } }
+            }
+          if (-not $found) {
+            Get-ChildItem -Recurse -Depth 2 | ForEach-Object { $_.FullName }
+            throw 'No XboxLink package.json was found in this repository.'
+          }
+          $found | ForEach-Object { Write-Host "Found XboxLink $($_.Version) in $($_.Dir)" }
+          $best = $found | Sort-Object Version -Descending | Select-Object -First 1
+          $dir = $best.Dir -replace '\\', '/'
+          Write-Host "Building $($best.Version) from $dir"
+          "dir=$dir" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install
+        working-directory: ${{ steps.find.outputs.dir }}
       - run: npm test
+        working-directory: ${{ steps.find.outputs.dir }}
         continue-on-error: true
       - run: npm run dist
+        working-directory: ${{ steps.find.outputs.dir }}
       - uses: actions/upload-artifact@v4
         with:
           name: XboxLink-portable
-          path: XboxLink/release/XboxLink-portable.exe
+          path: ${{ steps.find.outputs.dir }}/release/XboxLink-portable.exe
           if-no-files-found: error
