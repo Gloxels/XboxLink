@@ -34,6 +34,17 @@ test('H.264 preference degrades gracefully when the browser API is missing', () 
   assert.deepEqual(applied.map((c) => c.mimeType), ['video/H264', 'video/rtx']);
 });
 
+test('candidates carry messageType and keep the alphabetical key order the console uses', () => {
+  const ice = { outgoingPrefix: 'a=', messageType: 'iceCandidate', indexesAsStrings: true };
+  const c = toWireCandidate({ candidate: 'candidate:1 1 udp 1 10.0.0.2 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 }, ice);
+  assert.deepEqual(Object.keys(c), ['candidate', 'messageType', 'sdpMLineIndex', 'sdpMid']);
+  assert.equal(c.messageType, 'iceCandidate');
+  assert.deepEqual(endOfCandidates(ice), { candidate: 'a=end-of-candidates', messageType: 'iceCandidate', sdpMLineIndex: '0', sdpMid: '0' });
+  assert.equal(JSON.stringify(endOfCandidates(ice)), '{"candidate":"a=end-of-candidates","messageType":"iceCandidate","sdpMLineIndex":"0","sdpMid":"0"}');
+  // switching it off in protocol.json removes the field again
+  assert.equal('messageType' in toWireCandidate({ candidate: 'candidate:1' }, { ...ice, messageType: '' }), false);
+});
+
 test('candidates are converted to and from the console wire format', () => {
   const ice = { outgoingPrefix: 'a=', indexesAsStrings: true };
   assert.deepEqual(toWireCandidate({ candidate: 'candidate:1 1 udp 1 10.0.0.2 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 }, ice),

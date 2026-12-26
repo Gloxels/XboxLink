@@ -3,7 +3,9 @@
 ## Latest evidence
 A real run of 0.1.0 on Windows (diagnostics log, 2026-12-21) got through sign-in, the token chain, the console list
 and `play` (HTTP 202), then failed on a session path returned without a leading slash. Fixed in 0.1.1
-(`normalizeSessionPath`). Nothing after session start has been seen on a real console yet. The log now includes the
+(`normalizeSessionPath`). A second run (0.1.1) also got through provisioning, configuration, SDP offer/answer and session delete, then stalled at
+the ICE poll (HTTP 200 every poll, nothing recognised). 0.1.2 adds `messageType` to ICE messages (Recalled, unconfirmed),
+reads any reply shape and carries on without remote candidates. Nothing after that has been seen on a real console. The log now includes the
 service's short reply for HTTP errors and for play / state / configuration, so the next diagnostics will show it.
 
 ## Situation

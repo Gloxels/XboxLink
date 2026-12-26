@@ -56,6 +56,8 @@ window.scenarioHappyPath = async () => {
     hasOfferBandwidth: /b=AS:12000/.test(api.log.offers[0]),
     offerHasH264Only: !/VP8|VP9|AV1/.test(api.log.offers[0].split('m=video')[1].split('m=application')[0].split('\n').filter((l) => l.startsWith('a=rtpmap')).join('\n')),
     wireCandidates: api.log.ice[0].map((c) => c.candidate.slice(0, 14)),
+    wireMessageTypes: api.log.ice[0].map((c) => c.messageType),
+    traceAll: conn.trace.slice(),
     lastStats: conn.lastStats && { w: conn.lastStats.width, h: conn.lastStats.height, fps: conn.lastStats.fps, path: conn.lastStats.path.kind, rtt: conn.lastStats.rttMs },
     statsCount: statsSeen.length,
     trace: conn.trace.slice(-12),

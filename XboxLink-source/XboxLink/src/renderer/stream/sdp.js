@@ -33,19 +33,21 @@ export function addVideoBandwidth(sdp, kbps) {
   return out.join('\r\n');
 }
 
+function wire(candidate, idx, mid, ice) {
+  const out = { candidate };
+  if (ice.messageType) out.messageType = ice.messageType; // the console tells message kinds apart by this field
+  out.sdpMLineIndex = ice.indexesAsStrings ? String(idx) : idx;
+  out.sdpMid = String(mid);
+  return out;
+}
+
 export function toWireCandidate(c, ice) {
   const text = c.candidate.startsWith('a=') ? c.candidate : `${ice.outgoingPrefix || ''}${c.candidate}`;
-  const idx = c.sdpMLineIndex == null ? 0 : c.sdpMLineIndex;
-  const mid = c.sdpMid == null ? '0' : c.sdpMid;
-  return ice.indexesAsStrings
-    ? { candidate: text, sdpMLineIndex: String(idx), sdpMid: String(mid) }
-    : { candidate: text, sdpMLineIndex: idx, sdpMid: String(mid) };
+  return wire(text, c.sdpMLineIndex == null ? 0 : c.sdpMLineIndex, c.sdpMid == null ? '0' : c.sdpMid, ice);
 }
 
 export function endOfCandidates(ice) {
-  return ice.indexesAsStrings
-    ? { candidate: 'a=end-of-candidates', sdpMLineIndex: '0', sdpMid: '0' }
-    : { candidate: 'a=end-of-candidates', sdpMLineIndex: 0, sdpMid: '0' };
+  return wire('a=end-of-candidates', 0, '0', ice);
 }
 
 /** Console candidates arrive as "a=candidate:..."; Chromium wants the bare attribute. */

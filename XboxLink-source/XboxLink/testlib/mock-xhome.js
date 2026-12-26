@@ -5,10 +5,11 @@ const http = require('node:http');
 /**
  * @param {object} [opts]
  * @param {string[]} [opts.states]        state sequence returned by successive /state polls
+ * @param {Function} [opts.iceReply]     (pollNumber) => { status, body } to script the GET /ice replies
  * @param {object|Function} [opts.playResponse]  body of the play reply; default mirrors the real service
  *   (observed in a real run: a session path WITHOUT a leading slash, HTTP 202)
  */
-async function startMockXHome({ states = ['Provisioning', 'WaitingForServerToRegister', 'Provisioned'], playResponse } = {}) {
+async function startMockXHome({ states = ['Provisioning', 'WaitingForServerToRegister', 'Provisioned'], playResponse, iceReply } = {}) {
   const seen = [];
   const counters = {};
   const hit = (k) => (counters[k] = (counters[k] || 0) + 1);
@@ -43,6 +44,10 @@ async function startMockXHome({ states = ['Provisioning', 'WaitingForServerToReg
         return hit('sdp') < 3 ? send(204) : send(200, { exchangeResponse: JSON.stringify({ sdp: 'v=0\r\nANSWER', status: 200 }) });
       }
       if (req.method === 'POST' && req.url === `${base}/ice`) return send(202);
+      if (req.method === 'GET' && req.url === `${base}/ice` && iceReply) {
+        const r = iceReply(hit('ice'));
+        return send(r.status, r.body);
+      }
       if (req.method === 'GET' && req.url === `${base}/ice`) {
         return hit('ice') < 2 ? send(204) : send(200, { exchangeResponse: JSON.stringify([
           { candidate: 'a=candidate:1 1 UDP 2130706431 192.168.1.50 49005 typ host ', sdpMLineIndex: '0', sdpMid: '0' },

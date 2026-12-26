@@ -98,12 +98,15 @@ export class StreamConnection {
 
       const answerSdp = await this.api.exchangeSdp(sessionId, offerSdp);
       await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
-      this._log('Answer applied');
+      const inAnswer = (answerSdp.match(/^a=candidate:/gm) || []).length;
+      this._log(`Answer applied (${inAnswer} candidate${inAnswer === 1 ? '' : 's'} inside it)`);
 
       const locals = await this._gatherCandidates();
       if (this._locals.length === 0) throw failure('NO_CANDIDATES', 'No network candidates were found on this PC.', 'Check that this PC has a working network connection.');
       const remote = await this.api.exchangeIce(sessionId, locals);
-      this._log(`Sent ${this._locals.length} candidates, received ${remote.length}`);
+      const kinds = {};
+      for (const c of this._locals) { const t = /typ (\w+)/.exec(c.candidate); const k = t ? t[1] : '?'; kinds[k] = (kinds[k] || 0) + 1; }
+      this._log(`Sent ${this._locals.length} candidates (${Object.entries(kinds).map(([k, n]) => `${k} x${n}`).join(', ')}), received ${remote.length} from the console`);
       for (const c of remote) {
         try { await pc.addIceCandidate(fromWireCandidate(c)); } catch (e) { this._log(`Skipped a candidate: ${e.message}`); }
       }

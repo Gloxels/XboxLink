@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { XHomeClient, friendlyType, parseExchange, normalizeSessionPath } = require('../src/main/xhome');
+const { XHomeClient, friendlyType, parseExchange, normalizeSessionPath, extractCandidates } = require('../src/main/xhome');
 const { createHttp } = require('../src/main/http');
 const protocol = require('../src/shared/protocol.json');
 
@@ -152,4 +152,70 @@ test('normalizeSessionPath', () => {
   assert.equal(normalizeSessionPath(''), '');
   assert.equal(normalizeSessionPath(undefined), '');
   assert.equal(normalizeSessionPath('http://'), '');
+});
+
+const CAND = 'a=candidate:1 1 UDP 2130706431 192.168.1.50 49005 typ host ';
+const ONE = { candidate: CAND, messageType: 'iceCandidate', sdpMLineIndex: '0', sdpMid: '0' };
+
+test('extractCandidates finds candidates in any plausible wrapper', () => {
+  const texts = (v) => extractCandidates(v).map((c) => c.candidate);
+  assert.deepEqual(texts([ONE]), [CAND]);
+  assert.deepEqual(texts({ candidates: [ONE] }), [CAND]);
+  assert.deepEqual(texts(parseExchange({ exchangeResponse: JSON.stringify([ONE]) })), [CAND]);
+  assert.deepEqual(texts(JSON.stringify({ iceCandidates: [ONE] })), [CAND], 'a JSON string holding a wrapper');
+  assert.deepEqual(texts({ exchangeResponse: JSON.stringify(JSON.stringify([ONE])) }), [CAND], 'double-encoded');
+  assert.deepEqual(texts({ a: { b: [{ c: ONE }] } }), [CAND], 'deeply nested');
+  assert.deepEqual(texts([CAND, 'candidate:2 1 UDP 1 10.0.0.9 5 typ host']), [CAND.trim(), 'candidate:2 1 UDP 1 10.0.0.9 5 typ host']);
+  assert.deepEqual(texts(`${CAND}\r\n${CAND.replace('192.168.1.50', '192.168.1.51')}`).length, 2, 'bare lines');
+  assert.deepEqual(texts([]), []);
+  assert.deepEqual(texts(null), []);
+  assert.deepEqual(texts({ exchangeResponse: '[]' }), []);
+});
+
+async function iceWith(iceReply, { now } = {}) {
+  const mock = await startMockXHome({ states: ['Provisioned'], iceReply });
+  const lines = [];
+  const auth = { getStreamingSession: async () => ({ gsToken: 'GS', baseUri: mock.baseUri }), invalidateStreaming() {} };
+  const client = new XHomeClient({ http: createHttp({}), auth, protocol, sleep: async () => {}, now, log: (l, s, m) => lines.push(`${l} ${m}`) });
+  try {
+    const session = await client.createSession('F4000AAAA');
+    const result = await client.exchangeIce(session, [{ candidate: 'a=candidate:x', messageType: 'iceCandidate', sdpMLineIndex: '0', sdpMid: '0' }], { timeoutMs: 5000 });
+    return { result, lines, seen: mock.seen };
+  } finally {
+    await mock.close();
+  }
+}
+
+test('ICE: the console list is understood in every shape, and sent candidates keep messageType', async () => {
+  const shapes = {
+    'array in exchangeResponse': { exchangeResponse: JSON.stringify([ONE]) },
+    'wrapper object': { exchangeResponse: JSON.stringify({ candidates: [ONE] }) },
+    'plain array body': [ONE],
+    'unknown wrapper name': { exchangeResponse: JSON.stringify({ iceCandidates: [ONE] }) },
+  };
+  for (const [name, body] of Object.entries(shapes)) {
+    const { result, seen } = await iceWith(() => ({ status: 200, body }));
+    assert.equal(result.length, 1, name);
+    assert.equal(result[0].candidate, CAND.trim(), name);
+    const posted = seen.find((r) => r.method === 'POST' && r.url.endsWith('/ice')).body.candidates[0];
+    assert.equal(posted.messageType, 'iceCandidate');
+  }
+});
+
+test('ICE REGRESSION (real run): 200 replies with nothing usable no longer fail the whole connection', async () => {
+  let t = 0;
+  const { result, lines } = await iceWith(() => ({ status: 200, body: { exchangeResponse: '[]' } }), { now: () => (t += 2500) });
+  assert.deepEqual(result, [], 'returns an empty list instead of throwing ICE_TIMEOUT');
+  assert.ok(lines.some((l) => /Reply to the ICE poll had nothing usable: \{"exchangeResponse":"\[\]"\}/.test(l)), 'the odd reply is logged once so it can be diagnosed');
+  assert.equal(lines.filter((l) => /nothing usable/.test(l)).length, 1, 'but only once');
+  assert.ok(lines.some((l) => /continuing so it can connect to ours/.test(l)));
+});
+
+test('ICE: candidates that arrive after a few empty polls are still picked up', async () => {
+  const { result } = await iceWith((n) => (n < 4 ? { status: n === 1 ? 204 : 200, body: n === 1 ? undefined : { exchangeResponse: '[]' } } : { status: 200, body: { exchangeResponse: JSON.stringify([ONE]) } }));
+  assert.equal(result.length, 1);
+});
+
+test('ICE: an HTTP error is still an error', async () => {
+  await assert.rejects(() => iceWith(() => ({ status: 500, body: { code: 'Boom' } })), (e) => e.code === 'STREAM_SERVICE_ERROR');
 });

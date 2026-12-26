@@ -29,11 +29,12 @@ This file says, item by item, how much trust each piece deserves, so that the fi
 | Console list | `GET {baseUri}/v6/servers/home` | **Observed** (v6 returned 200); the fallback to v5 and v4 is Mine | `xhome.js` | "No Xbox found" with consoles that do exist |
 | Start session | `POST {baseUri}/v5/sessions/home/play` | **Observed**: the real service accepted the request and body (HTTP 202) | `xhome.js`, `protocol.json › play` | HTTP 4xx on play |
 | Session path shape | the reply gives `v5/sessions/home/<id>` with **no leading slash**; XboxLink normalises it | **Observed**: version 0.1.0 glued it onto the host (`…xboxlive.comv5`); fixed in 0.1.1 and covered by tests | `xhome.js › normalizeSessionPath` | "Could not reach …comv5" |
-| Provisioning | poll `…/state` until `Provisioned` | Cross-checked | `xhome.js` | wake-up guidance after 90 s |
-| SDP exchange | `POST …/sdp` with the offer; answer read by polling `GET …/sdp`; 204 = not ready | Cross-checked | `xhome.js` | "did not answer the SDP exchange" |
-| SDP body | `{messageType:"offer", sdp, configuration:{…}}` | **Recalled** | `protocol.json › sdpConfiguration` | "console rejected the connection offer" |
-| ICE exchange | `POST {candidates:[…]}` then poll `GET …/ice` | Cross-checked | `xhome.js` | "did not answer the ICE exchange" |
-| Candidate text | `a=candidate:…` plus `a=end-of-candidates`, indexes as strings | **Recalled** | `protocol.json › ice` | media never connects |
+| Provisioning | poll `…/state` until `Provisioned` | **Observed** (Provisioning → Provisioned in about a second; replies also carry `detailedSessionState` and `errorDetails`) | `xhome.js` | wake-up guidance after 90 s |
+| Session configuration | `GET …/configuration` → `keepAlivePulseInSeconds` (300), `serverDetails` with `iceExchangePath` and `stunServerAddresses` (`stun:relay.communication.microsoft.com:3478`) | **Observed** | `xhome.js` | log line only |
+| SDP exchange | `POST …/sdp` with the offer; answer read by polling `GET …/sdp`; 204 = not ready | **Observed** (POST 202, GET 204 then 200; the answer applied and audio + video tracks arrived) | `xhome.js` | "did not answer the SDP exchange" |
+| SDP body | `{messageType:"offer", sdp, configuration:{…}}` | **Observed**: accepted, and the console answered |  `protocol.json › sdpConfiguration` | "console rejected the connection offer" |
+| ICE exchange | `POST {candidates:[…]}` then poll `GET …/ice` | Cross-checked; **Observed**: the POST was accepted (202), but every poll then returned 200 with a body 0.1.1 could not read, so the console's list is of unknown shape (0.1.2 reads any shape and logs the first odd reply) | `xhome.js` | "did not answer the ICE exchange" |
+| Candidate message | `{candidate, messageType:"iceCandidate", sdpMLineIndex, sdpMid}` with `a=candidate:…`, plus an `a=end-of-candidates` entry; indexes as strings. `messageType` was missing in 0.1.0 and 0.1.1 and is added in 0.1.2 | **Recalled**; probable cause of the stalled ICE step, unconfirmed | `protocol.json › ice` | media never connects |
 | REST keepalive | `POST …/keepalive`; a rejection after setup is expected | Cross-checked (behaviour); the error string `SessionInUnexpectedState` is Recalled | `xhome.js` | log line only |
 | Media | H.264 video, audio, DTLS-SRTP, 25 s connect allowance | Cross-checked (H.264, 25 s), Standard | `connection.js` | "did not connect in time" |
 | mDNS off | `WebRtcHideLocalIpsWithMdns` disabled so LAN addresses are real | Standard Chromium behaviour; Mine | `main.js` | works over internet only, not LAN |
@@ -60,8 +61,8 @@ Message and packet *builders* live in `src/renderer/stream/protocol.js` and `pac
 Run XboxLink from source (`npm start`) the first time so the console shows live logs, and open the log with
 **Ctrl+Shift+I** (dev tools are available only when not packaged). Each step names what a failure means.
 
-Steps 1, 2 and the start of 3 were observed working in a first real run (version 0.1.0); everything from
-"Waking" onward is still unconfirmed on a real console.
+Steps 1 to 3, and the SDP answer in step 4, were observed working in real runs (0.1.0 and 0.1.1). The ICE
+exchange is where 0.1.1 stopped; everything after it is still unconfirmed on a real console.
 
 1. **Sign in.** The code appears, you approve it, the dashboard opens. Failure here is Microsoft or the XSTS/streaming
    login (rows 1 to 5 of the matrix). The error text names the step.
@@ -103,6 +104,11 @@ timestamps, and the app log lists every REST call with its status (bodies and to
 the token chain succeeded, the console list loaded and `play` was accepted (HTTP 202). The next request then failed
 because of the session-path bug above (fixed in 0.1.1, with regression tests that fail on the old code).
 
-**Still not tested:** provisioning and wake-up, SDP/ICE with the real service, media, audio, GPU decoding, a physical
-controller, `safeStorage` behaviour, and the title-bar overlay on Windows 10 and 11.
+**Second real run (2026-12-26, version 0.1.1):** sign-in, console list, `play` (202 with a session id and path),
+provisioning, configuration, the SDP offer and answer, and session deletion all worked. The ICE poll then answered
+200 every 0.5 s for 25 s with content XboxLink did not recognise, and the connection was abandoned. Version 0.1.2
+sends `messageType` on ICE messages, accepts any reply shape, and no longer treats an empty list as fatal.
+
+**Still not tested:** media over a real connection, the handshake on the data channels, audio, GPU decoding, a
+physical controller, `safeStorage` behaviour, and the title-bar overlay on Windows 10 and 11.
 The fake console only speaks the protocol as I understand it, so it cannot show that a real Xbox agrees.

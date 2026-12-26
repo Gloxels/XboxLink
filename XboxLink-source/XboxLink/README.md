@@ -62,7 +62,9 @@ controller too (list in Settings): WASD / IJKL sticks, arrow-key D-pad, Enter or
 | Area | State |
 |---|---|
 | Microsoft sign-in, token chain, console list, session start | **Confirmed on a real run** (version 0.1.0 log): all succeeded against the real services. That run found a session-address bug, fixed in 0.1.1. |
-| Wake-up, SDP / ICE exchange, keepalive, stop | Implemented. Tested against a local fake of the service only. |
+| Wake-up, SDP offer and answer, ending a session | **Confirmed on a real run** (0.1.1 log). |
+| ICE exchange | Failed on the second real run: the console's reply was not recognised. 0.1.2 changes it; not yet confirmed. |
+| Keepalive, the media link, data-channel handshake, controller input | Implemented. Tested against local fakes only. |
 | WebRTC connection, 4 data channels, handshake, keyframe requests, controller packets | Implemented. Tested in real Chromium against a fake console, **not** a real Xbox. |
 | Hardware video decode | Delegated to Chromium (D3D11). The readout shows whether the decoder reports itself as power-efficient. Not tested on a Windows GPU. |
 | Audio | The console's audio track plays through the video element. Not tested with a real console. |

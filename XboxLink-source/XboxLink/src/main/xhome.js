@@ -44,6 +44,37 @@ function parseExchange(json) {
   return v;
 }
 
+/**
+ * Pulls candidate objects out of whatever the service sent: an array, { candidates: [...] }, strings holding JSON,
+ * nested wrappers, or bare "a=candidate:..." lines. Unknown wrappers are searched recursively.
+ */
+function extractCandidates(value, depth = 0, out = []) {
+  if (value == null || depth > 6) return out;
+  if (typeof value === 'string') {
+    const t = value.trim();
+    if (t.startsWith('{') || t.startsWith('[') || t.startsWith('"')) {
+      try { return extractCandidates(JSON.parse(t), depth + 1, out); } catch { /* fall through to line scan */ }
+    }
+    let lines = 0;
+    for (const line of t.split(/\r?\n/)) {
+      const l = line.trim();
+      if (/^a?=?candidate:/i.test(l)) { out.push({ candidate: l }); lines++; }
+    }
+    if (lines) return out;
+    for (const m of t.match(/(?:a=)?candidate:[^"\r\n]+/gi) || []) out.push({ candidate: m });
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const v of value) extractCandidates(v, depth + 1, out);
+    return out;
+  }
+  if (typeof value === 'object') {
+    if (typeof value.candidate === 'string') { out.push(value); return out; }
+    for (const v of Object.values(value)) extractCandidates(v, depth + 1, out);
+  }
+  return out;
+}
+
 function normalizeRemoteCandidate(c) {
   if (!c || typeof c.candidate !== 'string') return null;
   const text = c.candidate.trim();
@@ -173,19 +204,28 @@ class XHomeClient {
     return { keepAliveSeconds: Number(j.keepAlivePulseInSeconds || j.keepAliveSeconds || 0) || 0 };
   }
 
-  async _pollExchange(session, kind, { signal, timeoutMs, pick }) {
+  /** softTimeout: give up quietly (returns null) instead of throwing when nothing usable arrives in time. */
+  async _pollExchange(session, kind, { signal, timeoutMs, pick, softTimeout = false }) {
     const deadline = this.now() + timeoutMs;
     const url = `${session.baseUri}${session.path}/${kind}`;
+    let lastSnippet = null;
     for (;;) {
       const { gsToken } = await this._ctx();
       const res = await this.http.request(url, { headers: this._headers(gsToken), signal, label: `${kind} GET`, timeoutMs: 15000 });
       if (res.status === 200) {
-        const value = pick(parseExchange(res.json));
+        const value = pick(parseExchange(res.json), res.text);
         if (value) return value;
+        // a 200 we could not use: show the shape once (credentials and addresses are redacted by the logger)
+        const snippet = String(res.text || '').replace(/\s+/g, ' ').slice(0, 400);
+        if (snippet !== lastSnippet) {
+          lastSnippet = snippet;
+          this.log('warn', 'xhome', `Reply to the ${kind.toUpperCase()} poll had nothing usable: ${snippet || '(empty)'}`);
+        }
       } else if (res.status !== 204 && res.status !== 202) {
         throw this._stepError(res, `receive the ${kind.toUpperCase()} answer`);
       }
       if (this.now() > deadline) {
+        if (softTimeout) return null;
         throw new XboxLinkError(`${kind.toUpperCase()}_TIMEOUT`, `The console did not answer the ${kind.toUpperCase()} exchange in time.`, {
           hint: 'Check that the console is awake and that nothing on your network blocks UDP.',
         });
@@ -211,21 +251,30 @@ class XHomeClient {
     return answer.sdp;
   }
 
-  /** Sends our ICE candidates and returns the console's candidates. */
-  async exchangeIce(session, localCandidates, { signal, timeoutMs = 25000 } = {}) {
+  /**
+   * Sends our ICE candidates and returns the console's candidates. Receiving none is not fatal: once the console
+   * has our candidates it can reach us (and the answer SDP may already carry its own), so the caller carries on.
+   */
+  async exchangeIce(session, localCandidates, { signal, timeoutMs } = {}) {
+    const wait = timeoutMs || (this.protocol.timers && this.protocol.timers.iceExchangeTimeoutMs) || 8000;
     const { gsToken } = await this._ctx();
     const post = await this.http.request(`${session.baseUri}${session.path}/ice`, {
       method: 'POST', headers: this._headers(gsToken), json: { candidates: localCandidates }, signal, label: 'ice POST', logBody: true,
     });
     if (!post.ok) throw this._stepError(post, 'send network candidates');
     const list = await this._pollExchange(session, 'ice', {
-      signal, timeoutMs,
-      pick: (v) => {
-        const arr = Array.isArray(v) ? v : (v && v.candidates);
-        return Array.isArray(arr) && arr.length ? arr : null;
+      signal, timeoutMs: wait, softTimeout: true,
+      pick: (v, raw) => {
+        const found = extractCandidates(v != null ? v : raw).map(normalizeRemoteCandidate).filter(Boolean);
+        const unique = [...new Map(found.map((c) => [c.candidate, c])).values()];
+        return unique.length ? unique : null;
       },
     });
-    return list.map(normalizeRemoteCandidate).filter(Boolean);
+    if (!list) {
+      this.log('warn', 'xhome', `The console sent no usable candidates within ${Math.round(wait / 1000)} s; continuing so it can connect to ours.`);
+      return [];
+    }
+    return list;
   }
 
   /** REST keepalive. After SDP exchange the service answers 400 SessionInUnexpectedState - expected; the data channel keeps the session alive. */
@@ -247,4 +296,4 @@ class XHomeClient {
   }
 }
 
-module.exports = { XHomeClient, friendlyType, normalizeConsole, parseExchange, normalizeRemoteCandidate, normalizeSessionPath };
+module.exports = { XHomeClient, friendlyType, normalizeConsole, parseExchange, normalizeRemoteCandidate, normalizeSessionPath, extractCandidates };

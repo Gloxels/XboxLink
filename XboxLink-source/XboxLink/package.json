@@ -1,7 +1,7 @@
 {
   "name": "xboxlink",
   "productName": "XboxLink",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Unofficial Xbox console streaming (Remote Play) client for Windows",
   "main": "src/main/main.js",
   "license": "MIT",

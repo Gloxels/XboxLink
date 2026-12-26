@@ -97,6 +97,9 @@ await check('candidates are sent in the console wire format', () => {
   assert.ok(happy.wireCandidates.length >= 2);
   assert.ok(happy.wireCandidates.slice(0, -1).every((c) => c.startsWith('a=candidate:')));
   assert.equal(happy.wireCandidates.at(-1), 'a=end-of-candi'); // first 14 chars of a=end-of-candidates
+  assert.ok(happy.wireMessageTypes.every((m) => m === 'iceCandidate'), 'every candidate carries messageType');
+  assert.ok(happy.traceAll.some((l) => /Answer applied \(\d+ candidates? inside it\)/.test(l)), 'trace says how many candidates the answer had');
+  assert.ok(happy.traceAll.some((l) => /Sent \d+ candidates \(host x\d+/.test(l)), 'trace summarises local candidate kinds');
 });
 await check('step order and clean shutdown', () => {
   assert.deepEqual(happy.steps, ['negotiating', 'connecting', 'video', 'streaming']);
