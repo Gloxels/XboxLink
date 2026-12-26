@@ -1,40 +1,19 @@
 name: Build Windows EXE
-
-on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
-  workflow_dispatch: # Allows manual triggers from the Actions tab
-
+on: workflow_dispatch
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # 1. Set up your language environment (Example: Python)
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.12'
-
-      # 2. Install dependencies and build tools
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pyinstaller
-          if (Test-Path requirements.txt) { pip install -r requirements.txt }
-
-      # 3. Compile the .exe
-      - name: Build EXE
-        run: pyinstaller --onefile --windowed main.py
-
-      # 4. Upload the generated .exe so you can download it
-      - name: Upload Windows EXE
-        uses: actions/upload-artifact@v4
+          node-version: 22
+      - run: npm install
+      - run: npm test
+        continue-on-error: true
+      - run: npm run dist
+      - uses: actions/upload-artifact@v4
         with:
-          name: windows-executable
-          path: dist/*.exe
+          name: XboxLink-portable
+          path: release/XboxLink-portable.exe
+          if-no-files-found: error
